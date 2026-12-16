@@ -28,6 +28,8 @@ void kitty_placement_erase_all(struct terminal *term, struct grid *grid);
 
 void kitty_placement_prepare(struct terminal *term);
 
+size_t kitty_placement_canvas_bytes(struct terminal *term);
+
 bool kitty_placement_has_under(const struct terminal *term);
 
 void kitty_placement_render_under(

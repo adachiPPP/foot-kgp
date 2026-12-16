@@ -4,6 +4,7 @@
 #include "terminal.h"
 
 void kitty_graphics(struct terminal *term, const char *data, size_t len);
+void kitty_graphics_sweep(struct terminal *term);
 
 void kitty_graphics_fini(struct terminal *term);
 void kitty_graphics_reset(struct terminal *term);

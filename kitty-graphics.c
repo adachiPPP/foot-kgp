@@ -18,6 +18,10 @@
 
 #include <pixman.h>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #if defined(HAVE_LIBPNG)
 #include <png.h>
 #endif
@@ -36,7 +40,7 @@
 #include "xmalloc.h"
 
 #define KITTY_MAX_DIMENSION 10000u
-#define KITTY_STORAGE_QUOTA (320u * 1024u * 1024u)
+#define KITTY_STORAGE_QUOTA (64u * 1024u * 1024u)
 #define KITTY_MAX_PAYLOAD (256u * 1024u * 1024u)
 #define KITTY_DEFAULT_FRAME_GAP_MS 40
 
@@ -619,7 +623,9 @@ image_remove(struct terminal *term, uint32_t image_id)
 static bool
 make_room(struct terminal *term, size_t bytes)
 {
-    while (term->kitty_graphics.bytes + bytes > KITTY_STORAGE_QUOTA) {
+    while (term->kitty_graphics.bytes + kitty_placement_canvas_bytes(term) + bytes >
+           KITTY_STORAGE_QUOTA)
+    {
         struct kitty_image *victim = NULL;
 
         tll_foreach(term->kitty_graphics.images, it) {
@@ -637,7 +643,7 @@ make_room(struct terminal *term, size_t bytes)
         }
 
         if (victim == NULL)
-            return false;
+            return true;
 
         image_remove(term, victim->id);
     }
@@ -1513,6 +1519,31 @@ kitty_graphics(struct terminal *term, const char *data, size_t len)
     }
 
     execute(term, &keys, payload, payload_len);
+}
+
+void
+kitty_graphics_sweep(struct terminal *term)
+{
+    bool removed;
+    do {
+        removed = false;
+        tll_foreach(term->kitty_graphics.images, it) {
+            if (it->item.client_id != 0 || it->item.number != 0 ||
+                image_has_placements(term, it->item.id))
+            {
+                continue;
+            }
+
+            image_remove(term, it->item.id);
+            removed = true;
+            break;
+        }
+    } while (removed);
+
+#if defined(__GLIBC__)
+    if (removed)
+        malloc_trim(0);
+#endif
 }
 
 void

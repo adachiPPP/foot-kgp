@@ -388,6 +388,26 @@ kitty_placement_prepare(struct terminal *term)
 
         ensure_canvas(term, img, p);
     }
+
+    kitty_graphics_sweep(term);
+}
+
+size_t
+kitty_placement_canvas_bytes(struct terminal *term)
+{
+    size_t total = 0;
+    struct grid *grids[2] = {&term->normal, &term->alt};
+
+    for (size_t i = 0; i < 2; i++) {
+        tll_foreach(grids[i]->kitty_placements, it) {
+            if (it->item.canvas != NULL) {
+                total += (size_t)it->item.canvas_w * it->item.canvas_h *
+                    sizeof(uint32_t);
+            }
+        }
+    }
+
+    return total;
 }
 
 bool
