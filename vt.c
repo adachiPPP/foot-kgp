@@ -1133,6 +1133,17 @@ vt_from_slave(struct terminal *term, const uint8_t *data, size_t len)
 
     const uint8_t *p = data;
     for (size_t i = 0; i < len; i++, p++) {
+        if (current_state == STATE_SOS_PM_APC_STRING && *p >= 0x20 && *p <= 0x7f) {
+            size_t n = 1;
+            while (i + n < len && p[n] >= 0x20 && p[n] <= 0x7f)
+                n++;
+
+            apc_put_bulk(term, p, n);
+            i += n - 1;
+            p += n - 1;
+            continue;
+        }
+
         switch (current_state) {
         case STATE_GROUND:              current_state = state_ground_switch(term, *p); break;
         case STATE_ESCAPE:              current_state = state_escape_switch(term, *p); break;

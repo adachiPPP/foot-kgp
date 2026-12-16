@@ -563,6 +563,24 @@ apc_put(struct terminal *term, uint8_t c)
 }
 
 void
+apc_put_bulk(struct terminal *term, const uint8_t *data, size_t len)
+{
+    struct vt *vt = &term->vt;
+
+    if (vt->dcs.idx + len > vt->dcs.size) {
+        size_t new_size = vt->dcs.size ? vt->dcs.size : 128;
+        while (new_size < vt->dcs.idx + len)
+            new_size *= 2;
+
+        if (!ensure_size(term, new_size))
+            return;
+    }
+
+    memcpy(&vt->dcs.data[vt->dcs.idx], data, len);
+    vt->dcs.idx += len;
+}
+
+void
 apc_unhook(struct terminal *term)
 {
     if (term->vt.dcs.idx > 0 && term->vt.dcs.data != NULL &&

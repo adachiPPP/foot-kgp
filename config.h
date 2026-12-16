@@ -357,6 +357,16 @@ struct config {
         } blink;
         struct pt_or_px beam_thickness;
         struct pt_or_px underline_thickness;
+
+        struct {
+            bool enabled;
+            uint32_t delay_ms;
+            float decay_fast;
+            float decay_slow;
+            uint32_t threshold_x;
+            uint32_t threshold_y;
+            uint32_t color;
+        } trail;
     } cursor;
 
     struct {
@@ -460,6 +470,7 @@ struct config {
         enum shm_bit_depth surface_bit_depth;
         uint32_t min_stride_alignment;
         bool preapply_damage;
+        bool linear_glyph_blending;
     } tweak;
 
     struct {

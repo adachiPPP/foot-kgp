@@ -32,6 +32,8 @@
 #include "grid.h"
 #include "ime.h"
 #include "input.h"
+#include "kitty-graphics.h"
+#include "kitty-placement.h"
 #include "notify.h"
 #include "quirks.h"
 #include "reaper.h"
@@ -1348,8 +1350,20 @@ term_init(const struct config *conf, struct fdm *fdm, struct reaper *reaper,
                 .fd = -1,
             },
         },
-        .normal = {.scroll_damage = tll_init(), .sixel_images = tll_init()},
-        .alt = {.scroll_damage = tll_init(), .sixel_images = tll_init()},
+        .normal = {
+            .scroll_damage = tll_init(),
+            .sixel_images = tll_init(),
+            .kitty_placements = tll_init(),
+        },
+        .alt = {
+            .scroll_damage = tll_init(),
+            .sixel_images = tll_init(),
+            .kitty_placements = tll_init(),
+        },
+        .kitty_graphics = {
+            .images = tll_init(),
+            .anim_timer_fd = -1,
+        },
         .grid = &term->normal,
         .composed = NULL,
         .alt_scrolling = conf->mouse.alternate_scroll_mode,
@@ -1941,8 +1955,7 @@ term_destroy(struct terminal *term)
 
     sixel_fini(term);
 
-    free(term->kitty_graphics.data);
-    term->kitty_graphics.data = NULL;
+    kitty_graphics_fini(term);
 
     term_ime_reset(term);
 
@@ -2161,6 +2174,8 @@ term_reset(struct terminal *term, bool hard)
         sixel_destroy(&it->item);
         tll_remove(term->alt.sixel_images, it);
     }
+
+    kitty_graphics_reset(term);
 
     notify_free(term, &term->kitty_notification);
     tll_foreach(term->active_notifications, it) {
@@ -3090,6 +3105,9 @@ term_scroll_partial(struct terminal *term, struct scroll_region region, int rows
 
     sixel_scroll_up(term, rows);
 
+    if (region.start == 0 && region.end == term->rows)
+        kitty_placement_scroll_up(term, term->grid, rows);
+
     /* How many lines from the scrollback start is the current viewport? */
     int view_sb_start_distance = grid_row_abs_to_sb(
         term->grid, term->rows, term->grid->view);
@@ -3175,6 +3193,9 @@ term_scroll_reverse_partial(struct terminal *term,
     }
 
     sixel_scroll_down(term, rows);
+
+    if (region.start == 0 && region.end == term->rows)
+        kitty_placement_scroll_down(term, term->grid, rows);
 
     const bool view_follows = term->grid->view == term->grid->offset;
     term->grid->offset -= rows;

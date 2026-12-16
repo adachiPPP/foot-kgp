@@ -1,3 +1,5 @@
+#include "cursor-trail.h"
+#include "kitty-placement.h"
 #include "render.h"
 
 #include <limits.h>
@@ -61,10 +63,13 @@ static struct {
 } presentation_statistics = {0};
 
 static void fdm_hook_refresh_pending_terminals(struct fdm *fdm, void *data);
+static void init_linear_to_srgb(void);
 
 struct renderer *
 render_init(struct fdm *fdm, struct wayland *wayl)
 {
+    init_linear_to_srgb();
+
     struct renderer *renderer = malloc(sizeof(*renderer));
     if (unlikely(renderer == NULL)) {
         LOG_ERRNO("malloc() failed");
@@ -633,6 +638,108 @@ cursor_colors_for_cell(const struct terminal *term, const struct cell *cell,
     }
 }
 
+
+static uint8_t linear_to_srgb_12[4096];
+
+static void
+init_linear_to_srgb(void)
+{
+    for (int i = 0; i < 4096; i++) {
+        const double lin = i / 4095.;
+        const double enc = lin <= 0.0031308
+            ? 12.92 * lin
+            : 1.055 * pow(lin, 1. / 2.4) - 0.055;
+        linear_to_srgb_12[i] = (uint8_t)min(255, max(0, lround(enc * 255.)));
+    }
+}
+
+static double
+srgb_luminance_linear(uint32_t rgb)
+{
+    const double r = srgb_decode_8_to_16((rgb >> 16) & 0xff) / 65535.;
+    const double g = srgb_decode_8_to_16((rgb >> 8) & 0xff) / 65535.;
+    const double b = srgb_decode_8_to_16(rgb & 0xff) / 65535.;
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+static double
+linear_to_srgb(double lin)
+{
+    return linear_to_srgb_12[(int)lround(min(1., max(0., lin)) * 4095.)] / 255.;
+}
+
+static void
+glyph_coverage_lut(uint8_t lut[256], uint32_t fg_rgb, uint32_t bg_rgb)
+{
+    const double lf = srgb_luminance_linear(fg_rgb);
+    const double lb = srgb_luminance_linear(bg_rgb);
+    const double vf = linear_to_srgb(lf);
+    const double vb = linear_to_srgb(lb);
+
+    if (fabs(vf - vb) < 1. / 255.) {
+        for (int i = 0; i < 256; i++)
+            lut[i] = i;
+        return;
+    }
+
+    for (int i = 0; i < 256; i++) {
+        const double a = i / 255.;
+        const double v = linear_to_srgb(lb * (1. - a) + lf * a);
+        const double eff = (v - vb) / (vf - vb);
+        lut[i] = (uint8_t)lround(min(1., max(0., eff)) * 255.);
+    }
+}
+
+static _Thread_local bool coverage_cache_valid;
+static _Thread_local uint32_t coverage_cache_fg;
+static _Thread_local uint32_t coverage_cache_bg;
+static _Thread_local uint8_t coverage_cache_lut[256];
+
+static const uint8_t *
+cached_glyph_coverage_lut(uint32_t fg_rgb, uint32_t bg_rgb)
+{
+    if (!coverage_cache_valid || coverage_cache_fg != fg_rgb || coverage_cache_bg != bg_rgb) {
+        glyph_coverage_lut(coverage_cache_lut, fg_rgb, bg_rgb);
+        coverage_cache_fg = fg_rgb;
+        coverage_cache_bg = bg_rgb;
+        coverage_cache_valid = true;
+    }
+    return coverage_cache_lut;
+}
+
+static void
+composite_glyph_linear(pixman_image_t *pix, pixman_image_t *clr_pix,
+                       const struct fcft_glyph *glyph, const uint8_t lut[256],
+                       int x, int y)
+{
+    const int w = glyph->width;
+    const int h = glyph->height;
+    const int src_stride = pixman_image_get_stride(glyph->pix);
+    const uint8_t *src = (const uint8_t *)pixman_image_get_data(glyph->pix);
+
+    const int dst_stride = (w + 3) & ~3;
+
+    uint8_t stack_buf[4096];
+    uint8_t *buf = dst_stride * h <= (int)sizeof(stack_buf)
+        ? stack_buf
+        : xmalloc(dst_stride * h);
+
+    for (int r = 0; r < h; r++) {
+        for (int c = 0; c < w; c++)
+            buf[r * dst_stride + c] = lut[src[r * src_stride + c]];
+    }
+
+    pixman_image_t *mask = pixman_image_create_bits_no_clear(
+        PIXMAN_a8, w, h, (uint32_t *)buf, dst_stride);
+
+    pixman_image_composite32(
+        PIXMAN_OP_OVER, clr_pix, mask, pix, 0, 0, 0, 0, x, y, w, h);
+
+    pixman_image_unref(mask);
+    if (buf != stack_buf)
+        free(buf);
+}
+
 static void
 draw_cursor(const struct terminal *term, const struct cell *cell,
             const struct fcft_font *font, pixman_image_t *pix, pixman_color_t *fg,
@@ -1033,6 +1140,14 @@ render_cell(struct terminal *term, pixman_image_t *pix,
         PIXMAN_OP_SRC, pix, &bg, 1,
         &(pixman_rectangle16_t){x, y, cell_cols * width, height});
 
+    if (unlikely(kitty_placement_has_under(term))) {
+        const bool default_bg = cell->attrs.bg_src == COLOR_DEFAULT &&
+            !cell->attrs.reverse && !is_selected;
+
+        kitty_placement_render_under(
+            term, pix, damage, row_no, col, cell_cols, default_bg);
+    }
+
     if (cell->attrs.blink && term->blink.fd < 0) {
         /* TODO: use a custom lock for this? */
         mtx_lock(&term->render.workers.lock);
@@ -1052,6 +1167,16 @@ render_cell(struct terminal *term, pixman_image_t *pix,
     }
 
     pixman_image_t *clr_pix = pixman_image_create_solid_fill(&fg);
+
+    const uint8_t *coverage_lut = NULL;
+    const bool linear_glyphs = glyph_count > 0 &&
+        term->conf->tweak.linear_glyph_blending && !gamma_correct;
+
+    if (linear_glyphs) {
+        coverage_lut = cached_glyph_coverage_lut(
+            (fg.red >> 8) << 16 | (fg.green >> 8) << 8 | (fg.blue >> 8),
+            (bg.red >> 8) << 16 | (bg.green >> 8) << 8 | (bg.blue >> 8));
+    }
 
     int pen_x = x;
     for (unsigned i = 0; i < glyph_count; i++) {
@@ -1076,10 +1201,16 @@ render_cell(struct terminal *term, pixman_image_t *pix,
                     glyph->width, glyph->height);
             }
         } else {
-            pixman_image_composite32(
-                PIXMAN_OP_OVER, clr_pix, glyph->pix, pix, 0, 0, 0, 0,
-                pen_x + letter_x_ofs + g_x, y + term->font_baseline - g_y,
-                glyph->width, glyph->height);
+            if (linear_glyphs && pixman_image_get_format(glyph->pix) == PIXMAN_a8) {
+                composite_glyph_linear(
+                    pix, clr_pix, glyph, coverage_lut,
+                    pen_x + letter_x_ofs + g_x, y + term->font_baseline - g_y);
+            } else {
+                pixman_image_composite32(
+                    PIXMAN_OP_OVER, clr_pix, glyph->pix, pix, 0, 0, 0, 0,
+                    pen_x + letter_x_ofs + g_x, y + term->font_baseline - g_y,
+                    glyph->width, glyph->height);
+            }
 
             /* Combining characters */
             if (composed != NULL) {
@@ -2232,6 +2363,8 @@ render_worker_thread(void *_ctx)
 
                 render_row(term, buf->pix[my_id], &buf->dirty[my_id],
                            row, row_no, cursor_col);
+                kitty_placement_render_over(
+                    term, buf->pix[my_id], &buf->dirty[my_id], row_no);
                 break;
             }
 
@@ -3551,6 +3684,10 @@ grid_render(struct terminal *term)
     pixman_region32_t damage;
     pixman_region32_init(&damage);
 
+    kitty_placement_prepare(term);
+
+    const bool cursor_trail_animating = cursor_trail_update(term);
+
     render_sixel_images(term, buf->pix[0], &damage, &cursor);
 
 
@@ -3578,6 +3715,7 @@ grid_render(struct terminal *term)
             /* TODO: damage region */
             int cursor_col = cursor.row == r ? cursor.col : -1;
             render_row(term, buf->pix[0], &damage, row, r, cursor_col);
+            kitty_placement_render_over(term, buf->pix[0], &damage, r);
         }
     }
 
@@ -3594,6 +3732,8 @@ grid_render(struct terminal *term)
 
     for (size_t i = 0; i < term->render.workers.count; i++)
         pixman_region32_union(&damage, &damage, &buf->dirty[i + 1]);
+
+    cursor_trail_draw(term, buf->pix[0], &damage);
 
     pixman_region32_union(&buf->dirty[0], &buf->dirty[0], &damage);
 
@@ -3678,6 +3818,9 @@ grid_render(struct terminal *term)
     xassert(term->window->frame_callback == NULL);
     term->window->frame_callback = wl_surface_frame(term->window->surface.surf);
     wl_callback_add_listener(term->window->frame_callback, &frame_listener, term);
+
+    if (cursor_trail_animating)
+        term->render.pending.grid = true;
 
     wayl_win_scale(term->window, buf);
 

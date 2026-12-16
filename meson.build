@@ -20,6 +20,12 @@ if libpng.found()
   add_project_arguments('-DHAVE_LIBPNG=1', language: 'c')
 endif
 
+zlib = dependency('zlib', required: false)
+if zlib.found()
+  png_deps += zlib
+  add_project_arguments('-DHAVE_ZLIB=1', language: 'c')
+endif
+
 # Newer clang versions warns when using __COUNTER__ without -std=c2y
 if cc.has_argument('-Wc2y-extensions')
   add_project_arguments('-Wno-c2y-extensions', language: 'c')
@@ -285,6 +291,8 @@ vtlib = static_library(
   'csi.c', 'csi.h',
   'dcs.c', 'dcs.h',
   'kitty-graphics.c', 'kitty-graphics.h',
+  'kitty-placement.c', 'kitty-placement.h',
+  'cursor-trail.c', 'cursor-trail.h',
   'macros.h',
   'osc.c', 'osc.h',
   'sixel.c', 'sixel.h',

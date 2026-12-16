@@ -217,6 +217,82 @@ enum kitty_kbd_flags {
                            KITTY_KBD_REPORT_ASSOCIATED),
 };
 
+struct kitty_frame {
+    uint32_t *data;
+    int32_t gap;
+};
+
+enum kitty_anim_state {
+    KITTY_ANIM_STOPPED,
+    KITTY_ANIM_WAIT,
+    KITTY_ANIM_RUNNING,
+};
+
+struct kitty_image {
+    uint32_t id;
+    uint32_t client_id;
+    uint32_t number;
+    int width;
+    int height;
+    uint64_t atime;
+    uint32_t revision;
+
+    struct kitty_frame *frames;
+    size_t frame_count;
+    size_t current_frame;
+
+    enum kitty_anim_state anim_state;
+    int32_t loops_left;
+    uint64_t next_frame_ns;
+};
+
+#define KITTY_MAX_CELLS 10000
+
+struct kitty_placement {
+    uint32_t image_id;
+    uint32_t placement_id;
+    int32_t z;
+    uint64_t seq;
+
+    int row;
+    int col;
+
+    int rows;
+    int cols;
+    int occ_rows;
+    int occ_cols;
+    bool letterbox;
+    bool native;
+
+    int src_x;
+    int src_y;
+    int src_w;
+    int src_h;
+
+    int x_offset;
+    int y_offset;
+
+    pixman_image_t *canvas;
+    uint32_t *canvas_data;
+    int canvas_w;
+    int canvas_h;
+    int canvas_cell_width;
+    int canvas_cell_height;
+    uint32_t canvas_revision;
+    size_t canvas_frame;
+};
+
+struct kitty_graphics {
+    tll(struct kitty_image) images;
+    uint32_t next_internal_id;
+    uint64_t next_placement_seq;
+    uint64_t atime;
+    size_t bytes;
+
+    void *pending;
+    int anim_timer_fd;
+};
+
 struct grid {
     int num_rows;
     int num_cols;
@@ -240,6 +316,7 @@ struct grid {
 
     tll(struct damage) scroll_damage;
     tll(struct sixel) sixel_images;
+    tll(struct kitty_placement) kitty_placements;
 
     struct {
         enum kitty_kbd_flags flags[8];
@@ -397,6 +474,20 @@ struct colors {
     uint32_t selection_fg;
     uint32_t selection_bg;
     enum which_color_theme active_theme;
+};
+
+struct cursor_trail {
+    bool initialized;
+    bool animating;
+    struct coord pos;
+    uint64_t moved_at_ns;
+    uint64_t frame_ns;
+
+    float x[4];
+    float y[4];
+    float tx[4];
+    float ty[4];
+    float decay[4];
 };
 
 struct terminal {
@@ -827,16 +918,9 @@ struct terminal {
     /* State, to handle chunked notifications */
     struct notification kitty_notification;
 
-    /* State, for kitty graphics protocol chunked transmissions */
-    struct {
-        char *data;
-        size_t size;
-        size_t cap;
-        int width;
-        int height;
-        int format;
-        bool active;
-    } kitty_graphics;
+    struct kitty_graphics kitty_graphics;
+
+    struct cursor_trail cursor_trail;
 
     /* Currently active notifications, from foot's perspective (their
        notification helper processes are still running) */

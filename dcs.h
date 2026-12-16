@@ -9,4 +9,5 @@ void dcs_unhook(struct terminal *term);
 
 void apc_start(struct terminal *term);
 void apc_put(struct terminal *term, uint8_t c);
+void apc_put_bulk(struct terminal *term, const uint8_t *data, size_t len);
 void apc_unhook(struct terminal *term);

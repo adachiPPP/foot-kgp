@@ -1637,6 +1637,38 @@ parse_section_colors_light(struct context *ctx)
 }
 
 static bool
+value_to_decay(struct context *ctx, float *fast, float *slow)
+{
+    float a, b;
+    if (sscanf(ctx->value, "%f %f", &a, &b) != 2 || a <= 0. || b < a) {
+        LOG_CONTEXTUAL_ERR("expected two positive decay times (fast, slow), where slow >= fast");
+        return false;
+    }
+
+    *fast = a;
+    *slow = b;
+    return true;
+}
+
+static bool
+value_to_threshold(struct context *ctx, uint32_t *x, uint32_t *y)
+{
+    unsigned a, b;
+    int n = sscanf(ctx->value, "%u %u", &a, &b);
+
+    if (n == 1)
+        b = a;
+    else if (n != 2) {
+        LOG_CONTEXTUAL_ERR("expected one or two thresholds");
+        return false;
+    }
+
+    *x = a;
+    *y = b;
+    return true;
+}
+
+static bool
 parse_section_cursor(struct context *ctx)
 {
     struct config *conf = ctx->conf;
@@ -1673,6 +1705,32 @@ parse_section_cursor(struct context *ctx)
 
     else if (streq(key, "underline-thickness"))
         return value_to_pt_or_px(ctx, &conf->cursor.underline_thickness);
+
+    else if (streq(key, "trail"))
+        return value_to_bool(ctx, &conf->cursor.trail.enabled);
+
+    else if (streq(key, "trail-delay"))
+        return value_to_uint32(ctx, 10, &conf->cursor.trail.delay_ms);
+
+    else if (streq(key, "trail-decay"))
+        return value_to_decay(ctx, &conf->cursor.trail.decay_fast, &conf->cursor.trail.decay_slow);
+
+    else if (streq(key, "trail-start-threshold"))
+        return value_to_threshold(ctx, &conf->cursor.trail.threshold_x, &conf->cursor.trail.threshold_y);
+
+    else if (streq(key, "trail-color")) {
+        if (streq(ctx->value, "none")) {
+            conf->cursor.trail.color = 0;
+            return true;
+        }
+
+        uint32_t color;
+        if (!value_to_color(ctx, &color, false))
+            return false;
+
+        conf->cursor.trail.color = color | 0xff000000;
+        return true;
+    }
 
     else {
         LOG_CONTEXTUAL_ERR("not a valid option: %s", key);
@@ -3003,6 +3061,9 @@ parse_section_tweak(struct context *ctx)
     else if (streq(key, "pre-apply-damage"))
         return value_to_bool(ctx, &conf->tweak.preapply_damage);
 
+    else if (streq(key, "linear-glyph-blending"))
+        return value_to_bool(ctx, &conf->tweak.linear_glyph_blending);
+
     else {
         LOG_CONTEXTUAL_ERR("not a valid option: %s", key);
         return false;
@@ -3607,6 +3668,15 @@ config_load(struct config *conf, const char *conf_path,
             },
             .beam_thickness = {.pt = 1.5},
             .underline_thickness = {.pt = 0., .px = -1},
+            .trail = {
+                .enabled = true,
+                .delay_ms = 0,
+                .decay_fast = 0.04,
+                .decay_slow = 0.12,
+                .threshold_x = 2,
+                .threshold_y = 2,
+                .color = 0,
+            },
         },
         .mouse = {
             .hide_when_typing = false,
@@ -3661,6 +3731,7 @@ config_load(struct config *conf, const char *conf_path,
             .surface_bit_depth = SHM_BITS_AUTO,
             .min_stride_alignment = 256,
             .preapply_damage = true,
+            .linear_glyph_blending = true,
         },
 
         .touch = {

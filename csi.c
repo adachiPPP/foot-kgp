@@ -1,3 +1,4 @@
+#include "kitty-graphics.h"
 #include "csi.h"
 
 #include <stdlib.h>
@@ -514,6 +515,7 @@ decset_decrst(struct terminal *term, unsigned param, bool enable)
 
             tll_free(term->normal.scroll_damage);
             term_erase(term, 0, 0, term->rows - 1, term->cols - 1);
+            kitty_graphics_clear_grid(term, &term->alt);
         }
 
         else if (!enable && term->grid == &term->alt) {
@@ -534,6 +536,8 @@ decset_decrst(struct terminal *term, unsigned param, bool enable)
                 sixel_destroy(&it->item);
                 tll_remove(term->alt.sixel_images, it);
             }
+
+            kitty_graphics_clear_grid(term, &term->alt);
 
             tll_free(term->alt.scroll_damage);
             term_damage_view(term);
@@ -998,12 +1002,14 @@ csi_dispatch(struct terminal *term, uint8_t final)
             case 2:
                 /* Erase entire screen */
                 term_erase(term, 0, 0, term->rows - 1, term->cols - 1);
+                kitty_graphics_clear_screen(term);
                 term->grid->cursor.lcf = false;
                 break;
 
             case 3: {
                 /* Erase scrollback */
                 term_erase_scrollback(term);
+                kitty_graphics_clear_scrollback(term);
                 break;
             }
 

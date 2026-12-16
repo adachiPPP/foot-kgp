@@ -1,3 +1,4 @@
+#include "kitty-placement.h"
 #include "grid.h"
 
 #include <limits.h>
@@ -285,6 +286,14 @@ grid_snapshot(const struct grid *grid)
     memset(&clone->scroll_damage, 0, sizeof(clone->scroll_damage));
     memset(&clone->sixel_images, 0, sizeof(clone->sixel_images));
 
+    memset(&clone->kitty_placements, 0, sizeof(clone->kitty_placements));
+    tll_foreach(grid->kitty_placements, it) {
+        struct kitty_placement p = it->item;
+        p.canvas = NULL;
+        p.canvas_data = NULL;
+        tll_push_back(clone->kitty_placements, p);
+    }
+
     tll_foreach(grid->scroll_damage, it)
         tll_push_back(clone->scroll_damage, it->item);
 
@@ -414,6 +423,8 @@ grid_free(struct grid *grid)
         tll_remove(grid->sixel_images, it);
     }
 
+    kitty_placement_free_all(grid);
+
     free(grid->rows);
     tll_free(grid->scroll_damage);
 }
@@ -483,6 +494,11 @@ grid_resize_without_reflow(
         tll_push_back(untranslated_sixels, it->item);
     tll_free(grid->sixel_images);
 
+    tll(struct kitty_placement) untranslated_kitty = tll_init();
+    tll_foreach(grid->kitty_placements, it)
+        tll_push_back(untranslated_kitty, it->item);
+    tll_free(grid->kitty_placements);
+
     int new_offset = 0;
 
     /* Copy old lines, truncating them if old rows were longer */
@@ -529,6 +545,21 @@ grid_resize_without_reflow(
             else
                 sixel_destroy(&it->item);
             tll_remove(untranslated_sixels, it);
+        }
+
+        tll_foreach(untranslated_kitty, it) {
+            if (it->item.row != old_row_idx)
+                continue;
+
+            struct kitty_placement p = it->item;
+            p.row = new_row_idx;
+            tll_remove(untranslated_kitty, it);
+
+            if (p.col < new_cols) {
+                p.occ_cols = min(p.occ_cols, new_cols - p.col);
+                tll_push_back(grid->kitty_placements, p);
+            } else
+                kitty_placement_free_canvas(&p);
         }
 
         /* Copy URI ranges, truncating them if necessary */
@@ -630,6 +661,12 @@ grid_resize_without_reflow(
     tll_foreach(untranslated_sixels, it)
         sixel_destroy(&it->item);
     tll_free(untranslated_sixels);
+
+    tll_foreach(untranslated_kitty, it) {
+        kitty_placement_free_canvas(&it->item);
+        tll_remove(untranslated_kitty, it);
+    }
+    tll_free(untranslated_kitty);
 
 #if defined(_DEBUG)
     for (int r = 0; r < new_screen_rows; r++)
@@ -850,6 +887,11 @@ grid_resize_and_reflow(
         tll_push_back(untranslated_sixels, it->item);
     tll_free(grid->sixel_images);
 
+    tll(struct kitty_placement) untranslated_kitty = tll_init();
+    tll_foreach(grid->kitty_placements, it)
+        tll_push_back(untranslated_kitty, it->item);
+    tll_free(grid->kitty_placements);
+
     /* Turn cursor coordinates into grid absolute coordinates */
     struct coord cursor = grid->cursor.point;
     cursor.row += grid->offset;
@@ -916,6 +958,21 @@ grid_resize_and_reflow(
 
             tll_push_back(grid->sixel_images, sixel);
             tll_remove(untranslated_sixels, it);
+        }
+
+        tll_foreach(untranslated_kitty, it) {
+            if (it->item.row != old_row_idx)
+                continue;
+
+            struct kitty_placement p = it->item;
+            p.row = new_row_idx;
+            tll_remove(untranslated_kitty, it);
+
+            if (p.col < new_cols) {
+                p.occ_cols = min(p.occ_cols, new_cols - p.col);
+                tll_push_back(grid->kitty_placements, p);
+            } else
+                kitty_placement_free_canvas(&p);
         }
 
 #define line_wrap()                                                 \
@@ -1282,6 +1339,12 @@ grid_resize_and_reflow(
     tll_foreach(untranslated_sixels, it)
         sixel_destroy(&it->item);
     tll_free(untranslated_sixels);
+
+    tll_foreach(untranslated_kitty, it) {
+        kitty_placement_free_canvas(&it->item);
+        tll_remove(untranslated_kitty, it);
+    }
+    tll_free(untranslated_kitty);
 
 #if defined(TIME_REFLOW) && TIME_REFLOW
     struct timespec stop;

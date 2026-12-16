@@ -24,11 +24,6 @@ void sixel_sync_cache(const struct terminal *term, struct sixel *sixel);
 
 void sixel_reflow_grid(struct terminal *term, struct grid *grid);
 
-void sixel_add_image(
-    struct terminal *term,
-    int width, int height,
-    uint32_t *data, bool opaque);
-
 void sixel_reflow(struct terminal *term);
 
 /*
