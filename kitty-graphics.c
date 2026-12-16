@@ -629,6 +629,13 @@ make_room(struct terminal *term, size_t bytes)
                 victim = &it->item;
         }
 
+        if (victim == NULL) {
+            tll_foreach(term->kitty_graphics.images, it) {
+                if (victim == NULL || it->item.atime < victim->atime)
+                    victim = &it->item;
+            }
+        }
+
         if (victim == NULL)
             return false;
 
@@ -1458,38 +1465,38 @@ kitty_graphics(struct terminal *term, const char *data, size_t len)
     parse_keys(ctrl, ctrl_len, &keys);
 
     struct pending *p = term->kitty_graphics.pending;
-    const bool more = num_key(&keys, 'm', 0) == 1;
+    const char medium = chr_key(&keys, 't', 'd');
+    const bool more = num_key(&keys, 'm', 0) == 1 && medium == 'd';
 
-    if (p != NULL) {
-        if (has_key(&keys, 'a') && chr_key(&keys, 'a', 0) == 'd') {
+    if (p != NULL && !has_key(&keys, 'a') && medium == 'd') {
+        if (has_key(&keys, 'q')) {
+            p->keys.set['q'] = true;
+            p->keys.value['q'] = num_key(&keys, 'q', 0);
+        }
+
+        if (!pending_append(p, payload, payload_len)) {
+            reply(term, &p->keys, false, "EFBIG:Image data is too large",
+                  num_key(&p->keys, 'i', 0), num_key(&p->keys, 'I', 0), 0);
             pending_free(term);
-        } else {
-            if (has_key(&keys, 'q')) {
-                p->keys.set['q'] = true;
-                p->keys.value['q'] = num_key(&keys, 'q', 0);
-            }
-
-            if (!pending_append(p, payload, payload_len)) {
-                reply(term, &p->keys, false, "EFBIG:Image data is too large",
-                      num_key(&p->keys, 'i', 0), num_key(&p->keys, 'I', 0), 0);
-                pending_free(term);
-                return;
-            }
-
-            if (more)
-                return;
-
-            struct keys final_keys = p->keys;
-            char *all = p->payload;
-            const size_t all_len = p->length;
-            term->kitty_graphics.pending = NULL;
-            free(p);
-
-            execute(term, &final_keys, all ? all : "", all_len);
-            free(all);
             return;
         }
+
+        if (more)
+            return;
+
+        struct keys final_keys = p->keys;
+        char *all = p->payload;
+        const size_t all_len = p->length;
+        term->kitty_graphics.pending = NULL;
+        free(p);
+
+        execute(term, &final_keys, all ? all : "", all_len);
+        free(all);
+        return;
     }
+
+    if (p != NULL)
+        pending_free(term);
 
     if (more) {
         p = xcalloc(1, sizeof(*p));
