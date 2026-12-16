@@ -1,27 +1,6 @@
 # -*- yaml -*-
 
 steps:
-  - name: pychecks
-    when:
-      - event: [manual, pull_request]
-      - event: [push, tag]
-        branch: [master, releases/*]
-    image: alpine:edge
-    commands:
-      - apk add openssl
-      - apk add python3
-      - apk add py3-pip
-      - python3 -m venv venv
-      - source venv/bin/activate
-      - python -m pip install --upgrade pip
-      - pip install codespell
-      - pip install mypy
-      - pip install ruff
-      - codespell
-      - mypy
-      - ruff check
-      - deactivate
-
   - name: subprojects
     when:
       - event: [manual, pull_request]

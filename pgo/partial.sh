@@ -12,7 +12,7 @@ trap "rm -f ${pgo_data}" EXIT INT HUP TERM
 
 rm -f "${blddir}"/pgo-ok
 
-"${srcdir}"/scripts/generate-alt-random-writes.py \
+"${srcdir}"/scripts/generate-alt-random-writes.sh \
            --rows=67 \
            --cols=135 \
            ${script_options} \

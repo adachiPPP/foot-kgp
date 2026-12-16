@@ -12,6 +12,9 @@ option('grapheme-clustering', type: 'feature',
 
 option('tests', type: 'boolean', value: true, description: 'Build tests')
 
+option('static', type: 'boolean', value: false,
+       description: 'Link statically (-static). Requires static versions of all dependencies.')
+
 option('terminfo', type: 'feature', value: 'enabled', description: 'Build and install foot\'s terminfo files.')
 option('default-terminfo', type: 'string', value: 'foot',
        description: 'Default value of the "term" option in foot.ini.')

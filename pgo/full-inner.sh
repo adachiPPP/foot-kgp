@@ -24,7 +24,7 @@ cd "${blddir}"
         sh -c "
           set -eux
 
-         '${srcdir}/scripts/generate-alt-random-writes.py' \
+         '${srcdir}/scripts/generate-alt-random-writes.sh' \
             ${script_options} \"${pgo_data}\"
 
          cat \"${pgo_data}\"

@@ -8,6 +8,10 @@ project('foot', 'c',
           'werror=true',
           'b_ndebug=if-release'])
 
+if get_option('static')
+  add_project_link_arguments('-static', language: 'c')
+endif
+
 is_debug_build = get_option('buildtype').startswith('debug')
 
 cc = meson.get_compiler('c')
@@ -237,29 +241,28 @@ version = custom_target(
   output: 'version.h',
   command: [env, 'LC_ALL=C', generate_version_sh, meson.project_version(), '@CURRENT_SOURCE_DIR@', '@OUTPUT@'])
 
-python = find_program('python3', native: true)
-generate_builtin_terminfo_py = files('scripts/generate-builtin-terminfo.py')
+generate_builtin_terminfo_sh = files('scripts/generate-builtin-terminfo.sh')
 foot_terminfo = files('foot.info')
 builtin_terminfo = custom_target(
   'generate_builtin_terminfo',
   output: 'foot-terminfo.h',
-  command: [python, generate_builtin_terminfo_py,
+  command: [env, generate_builtin_terminfo_sh,
             '@default_terminfo@', foot_terminfo, 'foot', '@OUTPUT@']
 )
 
-generate_emoji_variation_sequences = files('scripts/generate-emoji-variation-sequences.py')
+generate_emoji_variation_sequences = files('scripts/generate-emoji-variation-sequences.sh')
 emoji_variation_sequences = custom_target(
   'generate_emoji_variation_sequences',
   input: 'unicode/emoji-variation-sequences.txt',
   output: 'emoji-variation-sequences.h',
-  command: [python, generate_emoji_variation_sequences, '@INPUT@', '@OUTPUT@']
+  command: [env, generate_emoji_variation_sequences, '@INPUT@', '@OUTPUT@']
 )
 
-generate_srgb_funcs = files('scripts/srgb.py')
+generate_srgb_funcs = files('scripts/srgb.sh')
 srgb_funcs = custom_target(
   'generate_srgb_funcs',
   output: ['srgb.c', 'srgb.h'],
-  command: [python, generate_srgb_funcs, '@OUTPUT0@', '@OUTPUT1@']
+  command: [env, generate_srgb_funcs, '@OUTPUT0@', '@OUTPUT1@']
 )
 
 common = static_library(
